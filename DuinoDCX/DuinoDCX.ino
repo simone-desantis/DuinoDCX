@@ -1,7 +1,5 @@
-#include <esp_wifi.h>
-#include <WiFi.h>
-#include <ESPmDNS.h>
-#include <Update.h>
+#include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
 #include <Preferences.h>
 #include "aWOT.h"
 #include "StaticFiles.h"
@@ -10,8 +8,7 @@
 
 Preferences preferences;
 WiFiServer httpServer(80);
-HardwareSerial UltradriveSerial(2);
-Ultradrive deviceManager(&UltradriveSerial, RTS_PIN, CTS_PIN);
+Ultradrive deviceManager(&Serial, RTS_PIN, CTS_PIN);
 Application app;
 Router apiRouter("/api");
 
@@ -31,44 +28,44 @@ unsigned long requestStart;
 
 void logRequestStart(Request &req, Response &res) {
   unsigned long now = millis();
-  Serial.print(now);
-  Serial.print(": HTTP ");
+  Serial1.print(now);
+  Serial1.print(": HTTP ");
 
   switch (req.method()) {
     case  Request::GET: {
-        Serial.print("GET ");
+        Serial1.print("GET ");
         break;
       }
     case  Request::POST: {
-        Serial.print("POST ");
+        Serial1.print("POST ");
         break;
       }
     case  Request::PUT: {
-        Serial.print("PUT ");
+        Serial1.print("PUT ");
         break;
       }
     case  Request::PATCH: {
-        Serial.print("GET ");
+        Serial1.print("GET ");
         break;
       }
     case  Request::DELETE: {
-        Serial.print("DELETE ");
+        Serial1.print("DELETE ");
         break;
       }
     default: {}
   }
 
-  Serial.print(req.path());
-  Serial.print(" ");
+  Serial1.print(req.path());
+  Serial1.print(" ");
   requestStart = micros();
 }
 
 void logRequestEnd(Request &req, Response &res) {
   float delta = (micros() - requestStart) / 1000.0;
-  Serial.print(res.bytesSent());
-  Serial.print(" b ");
-  Serial.print(delta);
-  Serial.println(" ms");
+  Serial1.print(res.bytesSent());
+  Serial1.print(" b ");
+  Serial1.print(delta);
+  Serial1.println(" ms");
 }
 
 void auth(Request &req, Response &res) {
@@ -380,7 +377,7 @@ void setupHttpServer() {
 
 void setup() {
   Serial.begin(38400);
-  UltradriveSerial.begin(38400);
+  Serial1.begin(38400);
 
   loadPreferences();
 
