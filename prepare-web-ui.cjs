@@ -54,11 +54,13 @@ const eqListClass = 'class it extends n.Component{shouldComponentUpdate(e){const
 const eqListClassNew = 'class it extends n.Component{constructor(...e){super(...e),this.state={minVisible:1}}shouldComponentUpdate(e,t){const a=this.props,n=a.channel,i=a.isBlocking;return!h()(n,e.channel)||i!==e.isBlocking||t.minVisible!==this.state.minVisible}render(){const e=this.props,t=e.channel,a=e.group,n=e.channelId,r=e.onChange,s=e.isBlocking,p=t.eqs,d=t.isEQOn,l=Object.keys(p).sort(),o=[];let c=!1;for(let i=l.length-1;i>=0;i--){const e=p[l[i]].eQGain;!c&&e&&0!==e&&(p[l[i+1]]&&o.push(Object(F.a)({id:l[i+1]},p[l[i+1]])),c=!0),c&&o.unshift(Object(F.a)({id:l[i]},p[l[i]]))}c||o.push(Object(F.a)({id:l[0]},p[l[0]]));while(o.length<this.state.minVisible&&o.length<l.length){const k=l[o.length];o.push(Object(F.a)({id:k},p[k]))}return ';
 const eqListEnd = 'o.map(e=>{const t=e.eQType,s=e.eQFrequency,p=e.eQQ,d=e.eQShelving,l=e.eQGain;return i.a.createElement(nt,{key:a+n+e.id,group:a,eq:e,id:e.id,channelId:n,eQType:t,eQFrequency:s,eQQ:p,eQShelving:d,eQGain:l,onChange:r})})';
 const eqListEndNew = eqListEnd + ',i.a.createElement("div",{className:"d-flex align-items-center justify-content-between mt-2 mb-3"},i.a.createElement("span",{className:"small text-muted"},"EQ bands: "+o.length+" / "+l.length),o.length<l.length&&i.a.createElement(C.a,{size:"sm",variant:"primary",onClick:()=>this.setState({minVisible:Math.min(l.length,o.length+1)})},"+ Add EQ band"))';
+const releaseApi = 'https://api.github.com/repos/lasselukkari/DuinoDCX/releases';
+const releaseApiNew = 'https://api.github.com/repos/simone-desantis/DuinoDCX/releases';
 const wifiFailure = 'throw new Error(p.statusText);case 12:return t.next=14,p.json();';
 const wifiToast = 'b.b.error("Could not connect to network ".concat(n),e.toastOptions)';
 const networkOptions = 't.sort().map(e=>i.a.createElement("option",{key:e},e))';
 const connectButton = 'i.a.createElement(C.a,{block:!0,type:"submit"},"Connect")';
-if ([wifiFailure, wifiToast, networkOptions, connectButton, middleOutputs, outputsView, xoverPalette, xoverArea, eqPalette, eqLine, eqCardHeader, eqListClass, eqListEnd].some(fragment => bundle.split(fragment).length !== 2)) {
+if ([wifiFailure, wifiToast, networkOptions, connectButton, middleOutputs, outputsView, xoverPalette, xoverArea, eqPalette, eqLine, eqCardHeader, eqListClass, eqListEnd, releaseApi].some(fragment => bundle.split(fragment).length !== 2)) {
   throw new Error("Cannot locate the DuinoDCX UI hooks");
 }
 const updated = bundle.replace(menuItem, menuItem + "," + presetMenu)
@@ -71,6 +73,7 @@ const updated = bundle.replace(menuItem, menuItem + "," + presetMenu)
   .replace(eqCardHeader, eqCardHeaderNew)
   .replace(eqListClass, eqListClassNew)
   .replace(eqListEnd, eqListEndNew)
+  .replace(releaseApi, releaseApiNew)
   .replace(wifiFailure, wifiFailure.replace("p.statusText", 'p.headers.get("X-DCX-Wifi-Error")||p.statusText'))
   .replace(wifiToast, wifiToast.replace('concat(n)', 'concat(n,": ",t.t0.message)'))
   .replace(networkOptions, 'i.a.createElement("option",{value:"",disabled:!0},"Choose a network"),'+
