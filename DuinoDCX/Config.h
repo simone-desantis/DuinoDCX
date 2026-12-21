@@ -6,7 +6,7 @@
 #define DEFAULT_MDNS_NAME "ultradrive"
 #define WIFI_HOST_NAME "ultradrive"
 #define DEFAULT_FLOW_CONTROL false
-#define DEFAULT_AUTO_DISABLE_AP false
+#define DEFAULT_AUTO_DISABLE_AP true
 #define RTS_PIN 21
 #define CTS_PIN 22
 #define RESET_PIN 13
@@ -16,6 +16,10 @@
 #define MDNS_HOST_KEY "mdnsHost"
 #define FLOW_CONTROL_KEY "flowControl"
 #define AUTO_DISABLE_AP_KEY "autoDisableAP"
+#define WIFI_CREDENTIALS_KEY "staCredentials"
+#define WIFI_PROFILES_KEY "staProfiles"
+#define WIFI_PROFILE_COUNT 2
+#define POST_PARAM_SLOT_KEY "slot"
 #define POST_PARAM_SSID_KEY "ssid"
 #define POST_PARAM_PASSWORD_KEY "password"
 #define AUTH_BUFFER_LENGHT 200
