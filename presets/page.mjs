@@ -1675,6 +1675,28 @@ function escSvg(text) {
   return String(text).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[ch]));
 }
 
+function formatGainDb(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) {
+    return "";
+  }
+  const rounded = Math.round(n * 10) / 10;
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} dB`;
+}
+
+function countActiveEqBands(ch) {
+  if (!ch || !ch.isEQOn || !ch.eqs) {
+    return 0;
+  }
+  let count = 0;
+  for (const k of Object.keys(ch.eqs)) {
+    if (ch.eqs[k]?.eQGain) {
+      count++;
+    }
+  }
+  return count;
+}
+
 function formatHzShort(hz) {
   const n = Number(hz);
   if (!Number.isFinite(n) || n <= 0) {
@@ -1825,32 +1847,44 @@ function renderRoutingMap(state, levels) {
   };
 
   // Input cards (A, B, C, Sum)
+  const devInputs = window.__dcxDevice?.inputs;
+  const devOutputs = window.__dcxDevice?.outputs;
   for (const inp of state.inputs) {
     const pos = inPos[inp.id];
     const isSumOff = inp.id === "Sum" && state.sumType === "Off";
     const dimmed = inp.mute || isSumOff;
     const accent = RD_COLORS[inp.id];
+    const ch = devInputs?.[inp.id];
+    const gainText = ch ? formatGainDb(ch.gain) : "";
+    const eqCount = countActiveEqBands(ch);
     const sub = inp.id === "Sum" ? state.sumType : (inp.id === "C" ? "Line / Mic" : state.abSource);
     const flags = [];
-    if (inp.mute) flags.push({ text: "MUTE", bg: "rgba(239,68,68,.24)", fg: "#fca5a5" });
-    if (inp.eq) flags.push({ text: "EQ", bg: "rgba(56,189,248,.18)", fg: "#7dd3fc" });
+    if (inp.mute) flags.push({ text: "MUTE", bg: "rgba(239,68,68,.26)", fg: "#fca5a5" });
+    if (inp.eq) flags.push({ text: eqCount > 0 ? `EQ·${eqCount}` : "EQ", bg: "rgba(56,189,248,.18)", fg: "#7dd3fc" });
+    if (ch?.isDynamicEQOn) flags.push({ text: "DYN", bg: "rgba(236,72,153,.20)", fg: "#f9a8d4" });
     if (inp.delay) flags.push({ text: "DLY", bg: "rgba(167,139,250,.18)", fg: "#c4b5fd" });
 
     parts.push(`<g opacity="${dimmed ? .55 : 1}">`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="${pos.w}" height="${pos.h}" rx="10" fill="#272c33" stroke="${dimmed ? "rgba(255,255,255,.12)" : accent}" stroke-width="${dimmed ? 1 : 1.5}"/>`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="5" height="${pos.h}" rx="2.5" fill="${dimmed ? "#6b7280" : accent}"/>`);
-    parts.push(`<text x="${pos.x + 16}" y="${pos.y + 24}" fill="#fff" font-size="14" font-weight="700">${inp.id === "Sum" ? escSvg(t("routingSum").toUpperCase()) : `IN ${inp.id}`}</text>`);
-    parts.push(`<text x="${pos.x + 16}" y="${pos.y + 41}" fill="#9aa4b0" font-size="11">${escSvg(sub)}</text>`);
+    parts.push(`<text x="${pos.x + 15}" y="${pos.y + 23}" fill="#fff" font-size="13.5" font-weight="700">${inp.id === "Sum" ? escSvg(t("routingSum").toUpperCase()) : `IN ${inp.id}`}</text>`);
+    if (gainText) {
+      parts.push(`<text x="${pos.x + pos.w - 10}" y="${pos.y + 22}" text-anchor="end" fill="#e2e8f0" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escSvg(gainText)}</text>`);
+    }
+    parts.push(`<text x="${pos.x + 15}" y="${pos.y + 42}" fill="#9aa4b0" font-size="10.5">${escSvg(sub)}</text>`);
     let fx = pos.x + pos.w - 10;
     for (const f of flags.reverse()) {
-      const fw = f.text.length * 7 + 10;
+      const fw = f.text.length * 5.8 + 8;
+      if (fx - fw < pos.x + 62) {
+        break;
+      }
       fx -= fw;
-      parts.push(`<rect x="${fx}" y="${pos.y + 11}" width="${fw}" height="17" rx="4" fill="${f.bg}"/>`);
-      parts.push(`<text x="${fx + fw / 2}" y="${pos.y + 23}" text-anchor="middle" fill="${f.fg}" font-size="9.5" font-weight="700">${f.text}</text>`);
-      fx -= 4;
+      parts.push(`<rect x="${fx}" y="${pos.y + 30}" width="${fw}" height="15" rx="3.5" fill="${f.bg}"/>`);
+      parts.push(`<text x="${fx + fw / 2}" y="${pos.y + 40.5}" text-anchor="middle" fill="${f.fg}" font-size="8.5" font-weight="700">${escSvg(f.text)}</text>`);
+      fx -= 3;
     }
     if (levels && inp.id !== "Sum") {
-      parts.push(vuBar(pos.x + 16, pos.y + pos.h - 13, pos.w - 36, levels[inp.id]));
+      parts.push(vuBar(pos.x + 15, pos.y + pos.h - 11, pos.w - 34, levels[inp.id]));
     }
     parts.push(`</g>`);
   }
@@ -1859,37 +1893,46 @@ function renderRoutingMap(state, levels) {
   state.outputs.forEach((out, idx) => {
     const pos = outPos[idx];
     const chColor = OUT_COLORS[idx];
+    const ch = devOutputs?.[String(out.index)];
+    const gainText = ch ? formatGainDb(ch.gain) : "";
     const spark = buildOutputSparkline(out.index, chColor, out.mute);
     const xover = out.hp && out.lp ? "HP+LP" : out.hp ? "HP" : out.lp ? "LP" : t("routingFullRange");
     const subText = spark.range || xover;
     const pills = [];
+    if (out.mute) pills.push({ text: "MUTE", bg: "rgba(239,68,68,.26)", fg: "#fca5a5" });
     if (out.eq) pills.push({ text: spark.eqCount > 0 ? `EQ·${spark.eqCount}` : "EQ", bg: "rgba(56,189,248,.18)", fg: "#7dd3fc" });
+    if (ch?.isDynamicEQOn) pills.push({ text: "DYN", bg: "rgba(236,72,153,.20)", fg: "#f9a8d4" });
     if (out.delay) pills.push({ text: "DLY", bg: "rgba(167,139,250,.18)", fg: "#c4b5fd" });
     if (out.limiter) pills.push({ text: "LIM", bg: "rgba(245,158,11,.20)", fg: "#fcd34d" });
-    if (out.mute) pills.push({ text: "MUTE", bg: "rgba(239,68,68,.26)", fg: "#fca5a5" });
+    if (ch && (ch.polarity === "Inverted" || Number(ch.phase) > 0)) {
+      pills.push({ text: "Ø", bg: "rgba(251,146,60,.22)", fg: "#fdba74" });
+    }
 
     parts.push(`<g opacity="${out.mute ? .52 : 1}">`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="${pos.w}" height="${pos.h}" rx="9" fill="#272c33" stroke="${out.mute ? "rgba(255,255,255,.11)" : chColor}" stroke-width="${out.mute ? 1 : 1.4}"/>`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="5" height="${pos.h}" rx="2.5" fill="${out.mute ? "#6b7280" : chColor}"/>`);
-    parts.push(`<rect x="${pos.x + 13}" y="${pos.y + 9}" width="24" height="19" rx="5" fill="${chColor}26" stroke="${chColor}"/>`);
-    parts.push(`<text x="${pos.x + 25}" y="${pos.y + 22.5}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700" font-family="ui-monospace,Consolas,monospace">${out.index}</text>`);
-    parts.push(`<text x="${pos.x + 44}" y="${pos.y + 22}" fill="#fff" font-size="12" font-weight="600">${escSvg(out.name)}</text>`);
-    parts.push(`<text x="${pos.x + 14}" y="${pos.y + 42}" fill="#9aa4b0" font-size="10.5" font-family="ui-monospace,Consolas,monospace">${escSvg(subText)}</text>`);
-    let px = pos.x + 14 + subText.length * 6.4 + 8;
+    parts.push(`<rect x="${pos.x + 13}" y="${pos.y + 8}" width="22" height="18" rx="4.5" fill="${chColor}26" stroke="${chColor}"/>`);
+    parts.push(`<text x="${pos.x + 24}" y="${pos.y + 21}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700" font-family="ui-monospace,Consolas,monospace">${out.index}</text>`);
+    parts.push(`<text x="${pos.x + 41}" y="${pos.y + 21}" fill="#fff" font-size="11.5" font-weight="600">${escSvg(out.name)}</text>`);
+    if (gainText) {
+      parts.push(`<text x="${pos.x + pos.w - 110}" y="${pos.y + 21}" text-anchor="end" fill="#e2e8f0" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escSvg(gainText)}</text>`);
+    }
+    parts.push(`<text x="${pos.x + 13}" y="${pos.y + 42}" fill="#9aa4b0" font-size="10" font-family="ui-monospace,Consolas,monospace">${escSvg(subText)}</text>`);
+    let px = pos.x + 13 + subText.length * 6.1 + 6;
     for (const p of pills) {
-      const pw = p.text.length * 6 + 9;
+      const pw = p.text.length * 5.8 + 8;
       if (px + pw > pos.x + pos.w - 108) {
         break;
       }
       parts.push(`<rect x="${px}" y="${pos.y + 30}" width="${pw}" height="15" rx="3.5" fill="${p.bg}"/>`);
       parts.push(`<text x="${px + pw / 2}" y="${pos.y + 40.5}" text-anchor="middle" fill="${p.fg}" font-size="8.5" font-weight="700">${escSvg(p.text)}</text>`);
-      px += pw + 4;
+      px += pw + 3;
     }
     if (spark.svg) {
       parts.push(`<g transform="translate(${pos.x + pos.w - 104}, ${pos.y + 9})">${spark.svg}</g>`);
     }
     if (levels) {
-      parts.push(vuBar(pos.x + 14, pos.y + pos.h - 9, pos.w - 36, levels.outputs[idx]));
+      parts.push(vuBar(pos.x + 13, pos.y + pos.h - 9, pos.w - 34, levels.outputs[idx]));
     }
     parts.push(`</g>`);
   });
@@ -1903,7 +1946,11 @@ function renderRoutingMap(state, levels) {
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:#34d399"></span>${escSvg(t("routingSum").toUpperCase())}</span>` +
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:#6b7280;opacity:.6"></span>${escSvg(t("routingMuted"))}</span>` +
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:transparent;border-top:2px dashed rgba(226,232,240,.55);height:0"></span>Crossover</span>` +
-    `<span class="rd-legend-item"><span class="rd-swatch" style="background:#e2e8f0"></span>Crossover + EQ</span>`;
+    `<span class="rd-legend-item"><span class="rd-swatch" style="background:#e2e8f0"></span>Crossover + EQ</span>` +
+    `<span class="rd-legend-item" style="color:#f9a8d4;font-weight:700">DYN</span>` +
+    `<span class="rd-legend-item" style="color:#c4b5fd;font-weight:700">DLY</span>` +
+    `<span class="rd-legend-item" style="color:#fcd34d;font-weight:700">LIM</span>` +
+    `<span class="rd-legend-item" style="color:#fdba74;font-weight:700">Ø</span>`;
 }
 
 async function pollRouting(includeState) {
