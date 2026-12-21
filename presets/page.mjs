@@ -57,6 +57,10 @@ const MESSAGES = {
     emptySearch: "No presets match your search.",
     cardAria: "Slot {slot} · {name}",
     cardAriaLocked: "Slot {slot} · {name} (locked)",
+    confirmTitle: "Confirm change",
+    confirmOk: "Confirm",
+    confirmCancel: "Cancel",
+    legendToggleHint: "Click to show or hide this channel on the chart",
     verifyingWrite: "Waiting for DCX to save and verifying…",
     errRead: "Device read failed (HTTP {status})",
     errDeviceChanged: "The selected device changed. Read the presets again.",
@@ -193,6 +197,10 @@ const MESSAGES = {
     emptySearch: "Nessun preset corrisponde alla ricerca.",
     cardAria: "Slot {slot} · {name}",
     cardAriaLocked: "Slot {slot} · {name} (bloccato)",
+    confirmTitle: "Conferma modifica",
+    confirmOk: "Conferma",
+    confirmCancel: "Annulla",
+    legendToggleHint: "Clicca per mostrare o nascondere questo canale sul grafico",
     verifyingWrite: "Attesa salvataggio sul DCX e verifica…",
     errRead: "Lettura dispositivo fallita (HTTP {status})",
     errDeviceChanged: "Il dispositivo selezionato è cambiato. Rileggi i preset.",
@@ -331,6 +339,13 @@ applyTranslations();
 const refresh = document.querySelector("#refresh");
 const saveActive = document.querySelector("#save-active");
 const status = document.querySelector("#status");
+const loader = document.querySelector("#pd-loader");
+const loaderText = document.querySelector("#pd-loader-text");
+const confirmDialog = document.querySelector("#pd-confirm-dialog");
+const confirmTitle = document.querySelector("#pdc-title");
+const confirmMessage = document.querySelector("#pdc-message");
+const confirmOk = document.querySelector("#pdc-ok");
+const confirmCancel = document.querySelector("#pdc-cancel");
 const grid = document.querySelector("#presets");
 const searchInput = document.querySelector("#preset-search");
 const countBadge = document.querySelector("#preset-count");
@@ -377,13 +392,65 @@ let displayedPresets = [];
 let lastWifiData = null;
 let reading = false;
 
-function setStatusMessage(message, tone = "") {
-  status.textContent = message;
+function setStatusMessage(message, tone = "", busy = false) {
+  status.replaceChildren();
+  if (busy && message) {
+    const sp = document.createElement("span");
+    sp.className = "pd-spinner-sm";
+    sp.setAttribute("aria-hidden", "true");
+    status.append(sp);
+  }
+  status.append(message);
   if (tone) {
     status.dataset.tone = tone;
   } else {
     delete status.dataset.tone;
   }
+}
+
+function showLoader(message) {
+  if (!loader) {
+    return;
+  }
+  if (message) {
+    loaderText.textContent = message;
+    loader.hidden = false;
+  } else {
+    loader.hidden = true;
+  }
+}
+
+function confirmAction(message, { danger = false } = {}) {
+  if (!confirmDialog || typeof confirmDialog.showModal !== "function") {
+    return Promise.resolve(window.confirm(message));
+  }
+  confirmTitle.textContent = t("confirmTitle");
+  confirmMessage.textContent = message;
+  confirmOk.textContent = t("confirmOk");
+  confirmCancel.textContent = t("confirmCancel");
+  confirmOk.className = "btn btn-sm " + (danger ? "btn-danger" : "btn-primary");
+  return new Promise(resolve => {
+    const finish = result => {
+      confirmOk.removeEventListener("click", onOk);
+      confirmCancel.removeEventListener("click", onCancel);
+      confirmDialog.removeEventListener("cancel", onCancel);
+      if (confirmDialog.open) {
+        confirmDialog.close();
+      }
+      resolve(result);
+    };
+    const onOk = () => finish(true);
+    const onCancel = event => {
+      if (event) {
+        event.preventDefault();
+      }
+      finish(false);
+    };
+    confirmOk.addEventListener("click", onOk);
+    confirmCancel.addEventListener("click", onCancel);
+    confirmDialog.addEventListener("cancel", onCancel);
+    confirmDialog.showModal();
+  });
 }
 
 function switchTab(name) {
@@ -630,6 +697,10 @@ restoreSet.addEventListener("click", async () => {
   if (!setDocument) {
     return;
   }
+  if (!await confirmAction(t("confirmRestoreSet"))) {
+    setStatus.textContent = t("restoreCanceled");
+    return;
+  }
   setReading(true);
   setStatus.textContent = t("readingCurrent");
   try {
@@ -638,10 +709,6 @@ restoreSet.addEventListener("click", async () => {
     const expected = new Uint8Array(setDocument);
     if (bytesEqual(expected, new Uint8Array(before))) {
       setStatus.textContent = t("setMatches");
-      return;
-    }
-    if (!window.confirm(t("confirmRestoreSet"))) {
-      setStatus.textContent = t("restoreCanceled");
       return;
     }
     await write("/api/current-preset", setDocument, target);
@@ -663,7 +730,7 @@ restoreSet.addEventListener("click", async () => {
 
 async function writeVerifiedBank(document, expected, target) {
   await write("/api/preset-bank", document, target);
-  setStatusMessage(t("verifyingWrite"));
+  setStatusMessage(t("verifyingWrite"), "", true);
   await sleep(1500);
   const checkedBank = await read("/api/preset-bank", target, { retries: 3, retryDelay: 1500 });
   const checked = parseBank(checkedBank);
@@ -680,7 +747,7 @@ restoreBank.addEventListener("click", async () => {
     return;
   }
   setReading(true);
-  setStatusMessage(t("readingCurrent"));
+  setStatusMessage(t("readingCurrent"), "", true);
   try {
     const target = {};
     const bank = await read("/api/preset-bank", target);
@@ -705,7 +772,7 @@ restoreBank.addEventListener("click", async () => {
       setStatusMessage(t("bankMatches"), "ok");
       return;
     }
-    if (!window.confirm(t("confirmRestoreBank", { changes }))) {
+    if (!await confirmAction(t("confirmRestoreBank", { changes }), { danger: true })) {
       setStatusMessage(t("restoreCanceled"));
       return;
     }
@@ -723,8 +790,44 @@ async function changePreset(operation) {
     return;
   }
   const slot = operation === "recall" ? selectedSlot : slotInput.valueAsNumber;
+  const cached = displayedPresets.find(preset => preset.slot === slot);
+
+  // Instant upfront validation & confirmation (no 4-second wait!)
+  if (operation === "clear") {
+    if (!cached) {
+      setStatusMessage(t("errEmptySlot", { slot }), "error");
+      return;
+    }
+    if (cached.locked) {
+      setStatusMessage(t("errSlotLocked", { slot }), "error");
+      return;
+    }
+    if (!await confirmAction(t("confirmClear", { slot, name: cached.name }), { danger: true })) {
+      setStatusMessage(t("clearCanceled"));
+      return;
+    }
+  } else if (operation === "recall") {
+    if (!cached) {
+      setStatusMessage(t("errEmptySlot", { slot }), "error");
+      return;
+    }
+    if (!await confirmAction(t("confirmLoad", { slot, name: cached.name }))) {
+      setStatusMessage(t("loadCanceled"));
+      return;
+    }
+  } else if (operation === "save" || operation === "import") {
+    if (cached?.locked) {
+      setStatusMessage(t("errSlotLocked", { slot }), "error");
+      return;
+    }
+    if (cached && !await confirmAction(t("confirmOverwrite", { slot, name: cached.name }))) {
+      setStatusMessage(t("saveCanceled"));
+      return;
+    }
+  }
+
   setReading(true);
-  setStatusMessage(t("readingCurrent"));
+  setStatusMessage(t("readingCurrent"), "", true);
   try {
     const target = {};
     const bank = await read("/api/preset-bank", target);
@@ -743,10 +846,6 @@ async function changePreset(operation) {
       }
       if (stored.locked) {
         throw new Error(t("errSlotLocked", { slot }));
-      }
-      if (!window.confirm(t("confirmClear", { slot, name: stored.name }))) {
-        setStatusMessage(t("clearCanceled"));
-        return;
       }
       const remaining = presets.filter(preset => preset.slot !== slot);
       await writeVerifiedBank(encodeBank(bank, remaining), remaining, target);
@@ -774,10 +873,6 @@ async function changePreset(operation) {
       const nameBytes = name ? Uint8Array.of(...new TextEncoder().encode(name.padEnd(8)), 0, 0)
         : source.nameBytes;
       const updated = [...presets.filter(preset => preset.slot !== slot), { ...source, slot, nameBytes }];
-      if (stored && operation !== "rename" && !window.confirm(t("confirmOverwrite", { slot, name: stored.name }))) {
-        setStatusMessage(t("saveCanceled"));
-        return;
-      }
       await writeVerifiedBank(encodeBank(bank, updated), updated, target);
       const actionKey = { import: "actionImported", rename: "actionRenamed", save: "actionSaved" }[operation];
       setStatusMessage(t("actionDone", { action: t(actionKey), slot }), "ok");
@@ -785,13 +880,9 @@ async function changePreset(operation) {
       if (!stored) {
         throw new Error(t("errEmptySlot", { slot }));
       }
-      if (!window.confirm(t("confirmLoad", { slot, name: stored.name }))) {
-        setStatusMessage(t("loadCanceled"));
-        return;
-      }
       const snapshot = await read("/api/current-preset", target);
       await write("/api/current-preset", prepareRecall(snapshot, stored), target);
-      setStatusMessage(t("verifyingWrite"));
+      setStatusMessage(t("verifyingWrite"), "", true);
       await sleep(600);
       const checked = parseCurrentPreset(await read("/api/current-preset", target, { retries: 3, retryDelay: 1000 }));
       if (!samePreset(stored, checked)) {
@@ -848,7 +939,8 @@ async function loadPresets() {
   grid.hidden = true;
   download.hidden = true;
   currentStatus.textContent = t("readingActive");
-  setStatusMessage(t("readingPresets"));
+  setStatusMessage("");
+  showLoader(t("readingPresets"));
   try {
     const target = {};
     try {
@@ -865,6 +957,7 @@ async function loadPresets() {
     manageHint.hidden = false;
     setStatusMessage(error.message, "error");
   } finally {
+    showLoader("");
     setReading(false);
   }
 }
@@ -874,8 +967,18 @@ async function saveToActiveSlot() {
     return;
   }
   const slot = activeSlot;
+  const cached = displayedPresets.find(preset => preset.slot === slot);
+  if (cached?.locked) {
+    setStatusMessage(t("errSlotLocked", { slot }), "error");
+    return;
+  }
+  const initialName = cached ? cached.name : (activePresetInfo?.name || t("unnamed"));
+  if (!await confirmAction(t("confirmSaveActive", { slot, name: initialName }))) {
+    setStatusMessage(t("saveCanceled"));
+    return;
+  }
   setReading(true);
-  setStatusMessage(t("readingCurrent"));
+  setStatusMessage(t("readingCurrent"), "", true);
   try {
     const target = {};
     const bank = await read("/api/preset-bank", target);
@@ -886,10 +989,6 @@ async function saveToActiveSlot() {
     }
     const current = parseCurrentPreset(await read("/api/current-preset", target));
     const displayName = stored ? stored.name : (current.name || t("unnamed"));
-    if (!window.confirm(t("confirmSaveActive", { slot, name: displayName }))) {
-      setStatusMessage(t("saveCanceled"));
-      return;
-    }
     const nameBytes = stored ? stored.nameBytes : current.nameBytes;
     const updated = [...presets.filter(preset => preset.slot !== slot), { ...current, slot, nameBytes }];
     await writeVerifiedBank(encodeBank(bank, updated), updated, target);
@@ -959,7 +1058,7 @@ function renderWifiProfiles(data) {
       remove.className = "btn btn-outline-danger btn-sm";
       remove.textContent = t("wifiRemoveBtn");
       remove.addEventListener("click", async () => {
-        if (!window.confirm(t("wifiConfirmRemove", { n: index + 1, ssid }))) {
+        if (!await confirmAction(t("wifiConfirmRemove", { n: index + 1, ssid }), { danger: true })) {
           return;
         }
         await saveWifiProfile(index, "", "");
@@ -1278,7 +1377,7 @@ function translateStringToIt(value) {
 
 function translateNode(node) {
   if (node.nodeType === Node.TEXT_NODE) {
-    if (!node.parentElement || node.parentElement.closest("#preset-dialog,#routing-view,.dcx-wifi-profiles,.dcx-lang-row,script,style,code")) {
+    if (!node.parentElement || node.parentElement.closest("#preset-dialog,#pd-confirm-dialog,#routing-view,.dcx-wifi-profiles,.dcx-lang-row,script,style,code")) {
       return;
     }
     if (!origTextNodes.has(node)) {
@@ -1291,8 +1390,8 @@ function translateNode(node) {
     }
     return;
   }
-  if (node.nodeType !== Node.ELEMENT_NODE || node.id === "preset-dialog" || node.id === "routing-view" ||
-      node.closest("#preset-dialog,#routing-view,.dcx-wifi-profiles,.dcx-lang-row")) {
+  if (node.nodeType !== Node.ELEMENT_NODE || node.id === "preset-dialog" || node.id === "pd-confirm-dialog" || node.id === "routing-view" ||
+      node.closest("#preset-dialog,#pd-confirm-dialog,#routing-view,.dcx-wifi-profiles,.dcx-lang-row")) {
     return;
   }
   if (node.tagName === "SCRIPT" || node.tagName === "STYLE") {
@@ -1790,6 +1889,7 @@ function syncRoutingView() {
 }
 
 const OUT_COLORS = ["#38bdf8", "#f472b6", "#fbbf24", "#a78bfa", "#34d399", "#fb923c"];
+const chartHiddenChannels = {};
 
 function enhanceOutputCardsAndChart() {
   for (const header of document.querySelectorAll(".card > .card-header")) {
@@ -1851,28 +1951,53 @@ function enhanceOutputCardsAndChart() {
         continue;
       }
       labels.sort((a, b) => a.num - b.num);
-      const sig = labels.map(l => `${l.num}:${l.name}`).join("|");
+      const isEqChart = text.startsWith("EQ Frequency Response: All") || text.startsWith("Risposta in frequenza EQ: Tutte");
+      const seriesSelector = isEqChart ? ".recharts-line" : ".recharts-area";
+      const hiddenKey = isEqChart ? "eq" : "xover";
+      if (!chartHiddenChannels[hiddenKey]) {
+        chartHiddenChannels[hiddenKey] = new Set();
+      }
+      const hiddenSet = chartHiddenChannels[hiddenKey];
+      const applyChartVisibility = () => {
+        const series = body.querySelectorAll(seriesSelector);
+        series.forEach((node, idx) => {
+          node.style.display = hiddenSet.has(idx + 1) ? "none" : "";
+        });
+      };
+      const sig = labels.map(l => `${l.num}:${l.name}`).join("|") + ":" + lang;
       let legend = body.querySelector(".dcx-xover-legend");
-      if (legend && legend.dataset.sig === sig) {
-        continue;
+      if (!legend || legend.dataset.sig !== sig) {
+        if (!legend) {
+          legend = document.createElement("div");
+          legend.className = "dcx-xover-legend";
+          body.append(legend);
+        }
+        legend.dataset.sig = sig;
+        legend.replaceChildren(...labels.map(({ num, name }) => {
+          const color = OUT_COLORS[num - 1];
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "dcx-xover-item";
+          item.title = t("legendToggleHint");
+          item.setAttribute("aria-pressed", String(!hiddenSet.has(num)));
+          const sw = document.createElement("span");
+          sw.className = "dcx-xover-swatch";
+          sw.style.background = color;
+          sw.style.boxShadow = `0 0 0 2px ${color}33`;
+          item.append(sw, `${num}. ${name}`);
+          item.addEventListener("click", () => {
+            if (hiddenSet.has(num)) {
+              hiddenSet.delete(num);
+            } else {
+              hiddenSet.add(num);
+            }
+            item.setAttribute("aria-pressed", String(!hiddenSet.has(num)));
+            applyChartVisibility();
+          });
+          return item;
+        }));
       }
-      if (!legend) {
-        legend = document.createElement("div");
-        legend.className = "dcx-xover-legend";
-        body.append(legend);
-      }
-      legend.dataset.sig = sig;
-      legend.replaceChildren(...labels.map(({ num, name }) => {
-        const color = OUT_COLORS[num - 1];
-        const item = document.createElement("span");
-        item.className = "dcx-xover-item";
-        const sw = document.createElement("span");
-        sw.className = "dcx-xover-swatch";
-        sw.style.background = color;
-        sw.style.boxShadow = `0 0 0 2px ${color}33`;
-        item.append(sw, `${num}. ${name}`);
-        return item;
-      }));
+      applyChartVisibility();
     }
   }
   enhanceFilterCurveHints();

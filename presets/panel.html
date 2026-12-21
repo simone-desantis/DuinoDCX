@@ -398,6 +398,74 @@
     border: 1px dashed var(--pd-border-strong);
     border-radius: .55rem;
   }
+  #preset-dialog .pd-loader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .7rem;
+    padding: 2rem 1rem;
+    border-radius: .6rem;
+    border: 1px solid var(--pd-border);
+    background: rgba(0, 0, 0, .18);
+    color: var(--pd-text);
+    font-size: .88rem;
+  }
+  #preset-dialog .pd-spinner {
+    width: 1.9rem;
+    height: 1.9rem;
+    border: 3px solid rgba(255, 255, 255, .14);
+    border-top-color: var(--pd-accent);
+    border-radius: 50%;
+    animation: pd-spin .75s linear infinite;
+  }
+  #preset-dialog .pd-spinner-sm {
+    width: .9rem;
+    height: .9rem;
+    border: 2px solid rgba(255, 255, 255, .2);
+    border-top-color: var(--pd-accent);
+    border-radius: 50%;
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: .45rem;
+    animation: pd-spin .75s linear infinite;
+  }
+  @keyframes pd-spin { to { transform: rotate(360deg); } }
+  #pd-confirm-dialog {
+    width: min(28rem, calc(100% - 2rem));
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-radius: .65rem;
+    background: #272b30;
+    color: #eef1f4;
+    color-scheme: dark;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .7);
+    overflow: hidden;
+  }
+  #pd-confirm-dialog:not([open]) { display: none; }
+  #pd-confirm-dialog::backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(2px); }
+  #pd-confirm-dialog .pdc-head {
+    padding: .85rem 1.1rem;
+    background: #2e3338;
+    border-bottom: 1px solid rgba(255, 255, 255, .1);
+    font-size: 1rem;
+    font-weight: 600;
+    color: #fff;
+  }
+  #pd-confirm-dialog .pdc-body {
+    padding: 1rem 1.1rem;
+    font-size: .92rem;
+    color: #d7dee6;
+    line-height: 1.45;
+  }
+  #pd-confirm-dialog .pdc-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: .5rem;
+    padding: .75rem 1.1rem;
+    border-top: 1px solid rgba(255, 255, 255, .1);
+    background: #23272c;
+  }
   #preset-dialog .pd-wifi-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem; }
   #preset-dialog .pd-wifi-item {
     display: flex;
@@ -491,6 +559,11 @@
     </div>
 
     <p id="status" class="pd-status" role="status"></p>
+
+    <div class="pd-loader" id="pd-loader" hidden>
+      <span class="pd-spinner" aria-hidden="true"></span>
+      <span id="pd-loader-text"></span>
+    </div>
 
     <!-- Tab: Browse / Recall -->
     <section data-pd-panel="browse" style="display:flex;flex-direction:column;gap:.65rem;">
@@ -594,6 +667,15 @@
   </footer>
 </dialog>
 
+<dialog id="pd-confirm-dialog" aria-labelledby="pdc-title">
+  <div class="pdc-head" id="pdc-title">Confirm</div>
+  <div class="pdc-body" id="pdc-message"></div>
+  <div class="pdc-foot">
+    <button type="button" class="btn btn-secondary btn-sm" id="pdc-cancel">Cancel</button>
+    <button type="button" class="btn btn-primary btn-sm" id="pdc-ok">Confirm</button>
+  </div>
+</dialog>
+
 <style>
   .end-button { width: 15% !important; min-width: 2.75rem; }
   .middle-buttons { width: 70% !important; display: flex !important; flex-wrap: nowrap !important; }
@@ -629,11 +711,25 @@
     font-size: .8rem;
   }
   .dcx-xover-item {
+    appearance: none;
     display: inline-flex;
     align-items: center;
     gap: .38rem;
+    padding: .22rem .55rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .05);
     color: #e9ecef;
+    font-size: .78rem;
     font-weight: 500;
+    cursor: pointer;
+    transition: opacity .15s, background .15s, border-color .15s;
+  }
+  .dcx-xover-item:hover { background: rgba(255, 255, 255, .12); }
+  .dcx-xover-item[aria-pressed="false"] {
+    opacity: .42;
+    text-decoration: line-through;
+    background: transparent;
   }
   .dcx-xover-swatch {
     width: .72rem;
