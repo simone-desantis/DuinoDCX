@@ -70,8 +70,9 @@ void Ultradrive::writePresetDocument(Response* res, bool currentSettings) {
   const unsigned long started = millis();
   const uint8_t kind = currentSettings ? 1 : 0;
   uint16_t blockCount = 1;
-  size_t decodedSize = 0;
-  std::unique_ptr<uint8_t[]> transfer;
+  size_t expectedSize = 0;
+  size_t writtenSize = 0;
+  uint8_t decodedBlock[PresetBank::DecodedBlockSize];
 
   for (uint16_t block = 0; block < blockCount; ++block) {
     const uint8_t request[] = {
@@ -87,7 +88,10 @@ void Ultradrive::writePresetDocument(Response* res, bool currentSettings) {
       }
 
       if (write(request, sizeof(request)) != sizeof(request)) {
-        return res->sendStatus(503);
+        if (block == 0) {
+          return res->sendStatus(503);
+        }
+        return;
       }
 
       const unsigned long sent = millis();
@@ -118,44 +122,68 @@ void Ultradrive::writePresetDocument(Response* res, bool currentSettings) {
       }
     }
     if (!matched) {
-      return res->sendStatus(504);
+      if (block == 0) {
+        return res->sendStatus(504);
+      }
+      return;
     }
 
     const uint16_t reportedCount = (uint16_t(serverBuffer[9]) << 7) | serverBuffer[10];
     if (reportedCount == 0 || serverBuffer[9] >= 128 || serverBuffer[10] >= 128 ||
         (block != 0 && reportedCount != blockCount)) {
-      return res->sendStatus(502);
+      if (block == 0) {
+        return res->sendStatus(502);
+      }
+      return;
     }
     if (block == 0) {
       blockCount = reportedCount;
-      transfer.reset(new (std::nothrow) uint8_t[blockCount * PresetBank::DecodedBlockSize]);
-      if (!transfer) {
-        return res->sendStatus(503);
-      }
     }
+
     const size_t payloadSize = length - payloadOffset - 2;
     if ((block + 1 < blockCount && payloadSize != PresetBank::EncodedBlockSize) ||
         !PresetBank::decodeBlock(serverBuffer + payloadOffset, payloadSize,
-                                 serverBuffer[length - 2], transfer.get() + decodedSize)) {
-      return res->sendStatus(502);
+                                 serverBuffer[length - 2], decodedBlock)) {
+      if (block == 0) {
+        return res->sendStatus(502);
+      }
+      return;
     }
-    decodedSize += payloadSize / 8 * 7;
-  }
 
-  const size_t size = PresetBank::documentSize(transfer.get(), decodedSize,
-                                               currentSettings ? "XPCR" : "XSNP");
-  if (size == 0) {
-    return res->sendStatus(502);
+    const size_t partSize = payloadSize / 8 * 7;
+    if (block == 0) {
+      if (partSize < PresetBank::TransferHeaderSize + 16) {
+        return res->sendStatus(502);
+      }
+      expectedSize = PresetBank::documentSize(
+        decodedBlock, size_t(blockCount) * PresetBank::DecodedBlockSize,
+        currentSettings ? "XPCR" : "XSNP");
+      if (expectedSize == 0) {
+        return res->sendStatus(502);
+      }
+      res->set("Content-Type", "application/octet-stream");
+      res->set("Content-Disposition", currentSettings
+        ? "attachment; filename=DCX2496-current-set.dcx"
+        : "attachment; filename=DCX2496-presets-interni.dcx");
+      res->set("Cache-Control", "no-store");
+      char deviceNumber[4];
+      snprintf(deviceNumber, sizeof(deviceNumber), "%u", unsigned(uint8_t(selectedDevice)));
+      res->set("X-DCX-Device", deviceNumber);
+      char lengthHeader[12];
+      snprintf(lengthHeader, sizeof(lengthHeader), "%u", unsigned(expectedSize));
+      res->set("Content-Length", lengthHeader);
+
+      const size_t available = partSize - PresetBank::TransferHeaderSize;
+      const size_t toWrite = available < expectedSize ? available : expectedSize;
+      res->write(decodedBlock + PresetBank::TransferHeaderSize, toWrite);
+      writtenSize += toWrite;
+    } else if (writtenSize < expectedSize) {
+      const size_t remaining = expectedSize - writtenSize;
+      const size_t toWrite = partSize < remaining ? partSize : remaining;
+      res->write(decodedBlock, toWrite);
+      writtenSize += toWrite;
+    }
   }
-  res->set("Content-Type", "application/octet-stream");
-  res->set("Content-Disposition", currentSettings
-    ? "attachment; filename=DCX2496-current-set.dcx"
-    : "attachment; filename=DCX2496-presets-interni.dcx");
-  res->set("Cache-Control", "no-store");
-  char deviceNumber[4];
-  snprintf(deviceNumber, sizeof(deviceNumber), "%u", unsigned(uint8_t(selectedDevice)));
-  res->set("X-DCX-Device", deviceNumber);
-  res->write(transfer.get() + PresetBank::TransferHeaderSize, size);
 }
 
 void Ultradrive::receivePresetDocument(Request* req, Response* res, bool currentSettings) {

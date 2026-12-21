@@ -532,7 +532,7 @@ function sleep(ms) {
 async function read(path, target, { retries = 0, retryDelay = 1200 } = {}) {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(path, { cache: "no-store" });
-    if (response.status === 504 && attempt < retries) {
+    if ((response.status === 503 || response.status === 504) && attempt < retries) {
       await sleep(retryDelay);
       continue;
     }
