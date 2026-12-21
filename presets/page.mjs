@@ -50,9 +50,14 @@ const MESSAGES = {
     unnamed: "Unnamed",
     activeBadge: "Active",
     lockedBadge: "Locked",
-    countOne: "{n} preset",
-    countMany: "{n} presets",
+    countOne: "{n} / 60 · {free} free",
+    countMany: "{n} / 60 · {free} free",
     countFiltered: "{shown} / {total} presets",
+    freeSlotsTitle: "Free slots ({n}) — click to select:",
+    noFreeSlots: "All 60 internal slots are currently in use.",
+    slotStateFree: "Slot {slot} is free and ready to save.",
+    slotStateUsed: "Slot {slot} contains {name} (will overwrite on save).",
+    slotStateLocked: "Slot {slot} contains {name} and is locked.",
     emptyBank: "No presets stored on this DCX.",
     emptySearch: "No presets match your search.",
     cardAria: "Slot {slot} · {name}",
@@ -190,9 +195,14 @@ const MESSAGES = {
     unnamed: "Senza nome",
     activeBadge: "Attivo",
     lockedBadge: "Bloccato",
-    countOne: "{n} preset",
-    countMany: "{n} preset",
+    countOne: "{n} / 60 · {free} liberi",
+    countMany: "{n} / 60 · {free} liberi",
     countFiltered: "{shown} / {total} preset",
+    freeSlotsTitle: "Slot liberi ({n}) — clicca per selezionare:",
+    noFreeSlots: "Tutti i 60 slot interni sono attualmente occupati.",
+    slotStateFree: "Lo slot {slot} è libero e pronto per il salvataggio.",
+    slotStateUsed: "Lo slot {slot} contiene {name} (verrà sovrascritto salvando).",
+    slotStateLocked: "Lo slot {slot} contiene {name} ed è bloccato.",
     emptyBank: "Nessun preset memorizzato su questo DCX.",
     emptySearch: "Nessun preset corrisponde alla ricerca.",
     cardAria: "Slot {slot} · {name}",
@@ -355,6 +365,10 @@ const selection = document.querySelector("#preset-selection");
 const edit = document.querySelector("#edit");
 const manageHint = document.querySelector("#manage-hint");
 const slotInput = document.querySelector("#slot");
+const slotState = document.querySelector("#slot-state");
+const freeSlotsWrap = document.querySelector("#free-slots-wrap");
+const freeSlotsLabel = document.querySelector("#free-slots-label");
+const freeSlotsList = document.querySelector("#free-slots-list");
 const nameInput = document.querySelector("#name");
 const store = document.querySelector("#store");
 const rename = document.querySelector("#rename");
@@ -570,7 +584,10 @@ function renderPresetGrid() {
 
   countBadge.textContent = query
     ? t("countFiltered", { shown: filtered.length, total: displayedPresets.length })
-    : t(displayedPresets.length === 1 ? "countOne" : "countMany", { n: displayedPresets.length });
+    : t(displayedPresets.length === 1 ? "countOne" : "countMany", {
+        n: displayedPresets.length,
+        free: Math.max(0, 60 - displayedPresets.length),
+      });
 
   grid.replaceChildren();
   if (filtered.length === 0) {
@@ -628,6 +645,7 @@ function renderPresetGrid() {
       selectedSlot = slot;
       slotInput.value = slot;
       updateSelection();
+      updateSlotStateHint();
     });
     card.addEventListener("dblclick", () => {
       selectedSlot = slot;
@@ -644,12 +662,80 @@ function renderPresetGrid() {
   updateSelection();
 }
 
+function updateSlotStateHint() {
+  if (!slotState || displayedPresets.length === 0) {
+    return;
+  }
+  const slot = slotInput.valueAsNumber;
+  if (!Number.isInteger(slot) || slot < 1 || slot > 60) {
+    slotState.textContent = "";
+    delete slotState.dataset.tone;
+    return;
+  }
+  const stored = displayedPresets.find(preset => preset.slot === slot);
+  if (!stored) {
+    slotState.textContent = t("slotStateFree", { slot: formatSlot(slot) });
+    slotState.dataset.tone = "free";
+  } else if (stored.locked) {
+    slotState.textContent = t("slotStateLocked", { slot: formatSlot(slot), name: stored.name });
+    slotState.dataset.tone = "locked";
+  } else {
+    slotState.textContent = t("slotStateUsed", { slot: formatSlot(slot), name: stored.name });
+    slotState.dataset.tone = "used";
+  }
+  if (freeSlotsList) {
+    for (const btn of freeSlotsList.querySelectorAll(".pd-free-pill")) {
+      btn.setAttribute("aria-pressed", String(Number(btn.dataset.freeSlot) === slot));
+    }
+  }
+}
+
+function renderFreeSlots(bank) {
+  if (!freeSlotsWrap || !freeSlotsList) {
+    return;
+  }
+  const occupied = new Set(displayedPresets.map(preset => preset.slot));
+  const flags = bank ? new Uint8Array(bank, 12, 60) : null;
+  const free = [];
+  for (let slot = 1; slot <= 60; slot++) {
+    if (!occupied.has(slot) && !(flags && (flags[slot - 1] & 1))) {
+      free.push(slot);
+    }
+  }
+  freeSlotsWrap.hidden = false;
+  freeSlotsList.replaceChildren();
+  if (free.length === 0) {
+    freeSlotsLabel.textContent = t("noFreeSlots");
+  } else {
+    freeSlotsLabel.textContent = t("freeSlotsTitle", { n: free.length });
+    for (const slot of free) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pd-free-pill";
+      btn.dataset.freeSlot = slot;
+      btn.textContent = formatSlot(slot);
+      btn.setAttribute("aria-pressed", String(slotInput.valueAsNumber === slot));
+      btn.addEventListener("click", () => {
+        slotInput.value = slot;
+        updateSlotStateHint();
+        nameInput.focus();
+      });
+      freeSlotsList.append(btn);
+    }
+  }
+  updateSlotStateHint();
+}
+
+let lastLoadedBank = null;
+
 function showBank(bank, presets) {
+  lastLoadedBank = bank;
   displayedPresets = presets;
   if (!presets.some(preset => preset.slot === selectedSlot)) {
     selectedSlot = null;
   }
   renderPresetGrid();
+  renderFreeSlots(bank);
   if (downloadUrl) {
     URL.revokeObjectURL(downloadUrl);
   }
@@ -898,6 +984,7 @@ async function changePreset(operation) {
   }
 }
 
+slotInput.addEventListener("input", updateSlotStateHint);
 edit.addEventListener("submit", event => event.preventDefault());
 store.addEventListener("click", () => changePreset("save"));
 rename.addEventListener("click", () => changePreset("rename"));
@@ -1007,7 +1094,7 @@ dialog.addEventListener("preset-open", () => {
   switchTab("browse");
   loadPresets();
 });
-countBadge.textContent = t("countMany", { n: 0 });
+countBadge.textContent = t("countMany", { n: 0, free: 60 });
 
 function setWifiStatus(message, tone = "") {
   if (!wifiStatus) {
@@ -1535,8 +1622,9 @@ function setLanguage(next) {
   }
   if (displayedPresets.length > 0) {
     renderPresetGrid();
+    renderFreeSlots(lastLoadedBank);
   } else {
-    countBadge.textContent = t("countMany", { n: 0 });
+    countBadge.textContent = t("countMany", { n: 0, free: 60 });
     updateSelection();
   }
   setStatusMessage("");

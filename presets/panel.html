@@ -387,6 +387,32 @@
   #preset-dialog #name { width: 13rem; }
   #preset-dialog #source-preset { min-width: 12rem; max-width: 20rem; }
   #preset-dialog .pd-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  #preset-dialog .pd-free-wrap { display: flex; flex-direction: column; gap: .4rem; }
+  #preset-dialog .pd-free-label { font-size: .78rem; font-weight: 600; color: var(--pd-muted); }
+  #preset-dialog .pd-free-list { display: flex; flex-wrap: wrap; gap: .35rem; max-height: 7.5rem; overflow-y: auto; }
+  #preset-dialog .pd-free-pill {
+    appearance: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .78rem;
+    font-weight: 700;
+    padding: .22rem .52rem;
+    border-radius: .38rem;
+    border: 1px solid rgba(52, 199, 89, .38);
+    background: rgba(52, 199, 89, .12);
+    color: #7ee397;
+    cursor: pointer;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  #preset-dialog .pd-free-pill:hover { background: rgba(52, 199, 89, .24); color: #fff; }
+  #preset-dialog .pd-free-pill[aria-pressed="true"] {
+    background: var(--pd-accent);
+    border-color: var(--pd-accent);
+    color: #fff;
+  }
+  #preset-dialog .pd-slot-state { font-size: .78rem; margin: 0; }
+  #preset-dialog .pd-slot-state[data-tone="free"] { color: #7ee397; }
+  #preset-dialog .pd-slot-state[data-tone="locked"] { color: #f6c97f; }
+  #preset-dialog .pd-slot-state[data-tone="used"] { color: var(--pd-muted); }
   #preset-dialog input[type="file"] { font-size: .84rem; color: var(--pd-muted); max-width: 100%; }
 
   #preset-dialog .pd-empty {
@@ -596,6 +622,11 @@
             <label for="name" data-i18n="nameLabel">Name (optional, max 8 chars)</label>
             <input class="pd-input" id="name" maxlength="8" data-i18n-placeholder="namePlaceholder" placeholder="Keep active name">
           </div>
+        </div>
+        <p class="pd-slot-state" id="slot-state"></p>
+        <div class="pd-free-wrap" id="free-slots-wrap" hidden>
+          <span class="pd-free-label" id="free-slots-label"></span>
+          <div class="pd-free-list" id="free-slots-list"></div>
         </div>
         <div class="pd-actions">
           <button id="store" type="button" class="pd-btn pd-btn-primary" data-i18n="saveBtn">Save active preset here</button>
