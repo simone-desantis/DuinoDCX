@@ -1675,6 +1675,82 @@ function escSvg(text) {
   return String(text).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[ch]));
 }
 
+function formatHzShort(hz) {
+  const n = Number(hz);
+  if (!Number.isFinite(n) || n <= 0) {
+    return "";
+  }
+  return n >= 1000 ? `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k` : `${Math.round(n)}`;
+}
+
+function buildOutputSparkline(outIndex, color, muted) {
+  const dev = window.__dcxDevice;
+  const Filter = window.__dcxFilter;
+  const ch = dev?.outputs?.[String(outIndex)];
+  if (!ch || !Filter) {
+    return { svg: "", range: "", eqCount: 0 };
+  }
+  const pts = Filter.generateFrequencyPoints(20, 20000, 44);
+  const f = new Filter(pts);
+  f.applyCrosover(ch.highpassFilter, ch.highpassFrequency, true);
+  f.applyCrosover(ch.lowpassFilter, ch.lowpassFrequency, false);
+  const xoverDb = f.getMagnitude();
+
+  let eqCount = 0;
+  if (ch.isEQOn && ch.eqs) {
+    for (const k of Object.keys(ch.eqs)) {
+      const band = ch.eqs[k];
+      if (!band || !band.eQGain) {
+        continue;
+      }
+      eqCount++;
+      if (band.eQType === "Bandpass") {
+        f.parametricEQ(band.eQFrequency, band.eQGain, band.eQQ);
+      } else if (band.eQShelving === "6dB") {
+        f.firstOrderShelving(band.eQFrequency, band.eQGain, band.eQType === "High Shelv");
+      } else if (band.eQShelving === "12dB") {
+        f.secondOrderShelving(band.eQFrequency, band.eQGain, band.eQType === "High Shelv");
+      }
+    }
+  }
+  const combinedDb = f.getMagnitude();
+
+  const w = 96;
+  const h = 34;
+  const mapY = db => {
+    const clamped = Math.max(-24, Math.min(15, db));
+    // 0 dB sits at y=14, +15 dB at y=2, -24 dB at y=32
+    return clamped >= 0 ? 14 - (clamped / 15) * 12 : 14 + (-clamped / 24) * 18;
+  };
+  const toPath = arr => arr.map((db, i) => {
+    const x = (2 + (i / (arr.length - 1)) * (w - 4)).toFixed(1);
+    const y = mapY(db).toFixed(1);
+    return (i === 0 ? "M" : "L") + x + " " + y;
+  }).join(" ");
+
+  const xp = toPath(xoverDb);
+  const cp = toPath(combinedDb);
+  const stroke = muted ? "#94a3b8" : color;
+  const fill = muted ? "rgba(148,163,184,.10)" : `${color}24`;
+
+  const hasHp = ch.highpassFilter && ch.highpassFilter !== "off";
+  const hasLp = ch.lowpassFilter && ch.lowpassFilter !== "off";
+  const range = hasHp && hasLp
+    ? `${formatHzShort(ch.highpassFrequency)}–${formatHzShort(ch.lowpassFrequency)} Hz`
+    : hasHp ? `${formatHzShort(ch.highpassFrequency)} Hz+`
+    : hasLp ? `≤${formatHzShort(ch.lowpassFrequency)} Hz`
+    : t("routingFullRange");
+
+  const svg =
+    `<rect x="0" y="0" width="${w}" height="${h}" rx="5" fill="rgba(0,0,0,.32)" stroke="rgba(255,255,255,.10)"/>` +
+    `<line x1="2" y1="14" x2="${w - 2}" y2="14" stroke="rgba(255,255,255,.16)" stroke-width="1" stroke-dasharray="2 2"/>` +
+    `<path d="${cp} L${w - 2} ${h - 1} L2 ${h - 1} Z" fill="${fill}"/>` +
+    (eqCount > 0 ? `<path d="${xp}" fill="none" stroke="#e2e8f0" opacity=".42" stroke-width="1.2" stroke-dasharray="3 3"/>` : "") +
+    `<path d="${cp}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+  return { svg, range, eqCount };
+}
+
 function renderRoutingMap(state, levels) {
   rdPills.innerHTML =
     `<span class="rd-pill">${escSvg(t("routingConfig"))}: ${escSvg(state.outputConfig)}</span>` +
@@ -1683,21 +1759,21 @@ function renderRoutingMap(state, levels) {
 
   const sumFeeders = state.sumType === "Off" ? [] : state.sumType.split("+");
   const inPos = {
-    A: { x: 24, y: 42, w: 174, h: 72 },
-    B: { x: 24, y: 158, w: 174, h: 72 },
-    C: { x: 24, y: 274, w: 174, h: 72 },
-    Sum: { x: 262, y: 158, w: 152, h: 72 },
+    A: { x: 20, y: 52, w: 168, h: 72 },
+    B: { x: 20, y: 184, w: 168, h: 72 },
+    C: { x: 20, y: 316, w: 168, h: 72 },
+    Sum: { x: 244, y: 184, w: 146, h: 72 },
   };
-  const outX = 566;
-  const outW = 270;
-  const outH = 54;
-  const outGap = 12;
+  const outX = 508;
+  const outW = 332;
+  const outH = 62;
+  const outGap = 11;
   const outTop = 30;
   const outPos = state.outputs.map((_, i) => ({ x: outX, y: outTop + i * (outH + outGap), w: outW, h: outH }));
 
   const inputById = Object.fromEntries(state.inputs.map(inp => [inp.id, inp]));
   const parts = [];
-  parts.push(`<svg class="rd-canvas" viewBox="0 0 860 442" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escSvg(t("routingTitle"))}">`);
+  parts.push(`<svg class="rd-canvas" viewBox="0 0 860 476" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escSvg(t("routingTitle"))}">`);
   parts.push(`<defs><filter id="rd-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`);
   parts.push(`<text x="24" y="20" fill="#8b95a2" font-size="11" font-weight="700" letter-spacing="1.2">${escSvg(t("routingInputs"))}</text>`);
   parts.push(`<text x="${outX}" y="20" fill="#8b95a2" font-size="11" font-weight="700" letter-spacing="1.2">${escSvg(t("routingOutputs"))}</text>`);
@@ -1783,10 +1859,11 @@ function renderRoutingMap(state, levels) {
   state.outputs.forEach((out, idx) => {
     const pos = outPos[idx];
     const chColor = OUT_COLORS[idx];
-    const accent = RD_COLORS[out.source];
+    const spark = buildOutputSparkline(out.index, chColor, out.mute);
     const xover = out.hp && out.lp ? "HP+LP" : out.hp ? "HP" : out.lp ? "LP" : t("routingFullRange");
-    const pills = [{ text: xover, bg: "rgba(255,255,255,.08)", fg: "#cbd5e1" }];
-    if (out.eq) pills.push({ text: "EQ", bg: "rgba(56,189,248,.18)", fg: "#7dd3fc" });
+    const subText = spark.range || xover;
+    const pills = [];
+    if (out.eq) pills.push({ text: spark.eqCount > 0 ? `EQ·${spark.eqCount}` : "EQ", bg: "rgba(56,189,248,.18)", fg: "#7dd3fc" });
     if (out.delay) pills.push({ text: "DLY", bg: "rgba(167,139,250,.18)", fg: "#c4b5fd" });
     if (out.limiter) pills.push({ text: "LIM", bg: "rgba(245,158,11,.20)", fg: "#fcd34d" });
     if (out.mute) pills.push({ text: "MUTE", bg: "rgba(239,68,68,.26)", fg: "#fca5a5" });
@@ -1794,19 +1871,25 @@ function renderRoutingMap(state, levels) {
     parts.push(`<g opacity="${out.mute ? .52 : 1}">`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="${pos.w}" height="${pos.h}" rx="9" fill="#272c33" stroke="${out.mute ? "rgba(255,255,255,.11)" : chColor}" stroke-width="${out.mute ? 1 : 1.4}"/>`);
     parts.push(`<rect x="${pos.x}" y="${pos.y}" width="5" height="${pos.h}" rx="2.5" fill="${out.mute ? "#6b7280" : chColor}"/>`);
-    parts.push(`<rect x="${pos.x + 13}" y="${pos.y + 10}" width="26" height="20" rx="5" fill="${chColor}26" stroke="${chColor}"/>`);
-    parts.push(`<text x="${pos.x + 26}" y="${pos.y + 24}" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">${out.index}</text>`);
-    parts.push(`<text x="${pos.x + 47}" y="${pos.y + 24}" fill="#fff" font-size="12.5" font-weight="600">${escSvg(out.name)}</text>`);
-    let px = pos.x + pos.w - 10;
-    for (const p of pills.reverse()) {
-      const pw = p.text.length * 6.3 + 10;
-      px -= pw;
-      parts.push(`<rect x="${px}" y="${pos.y + 11}" width="${pw}" height="17" rx="4" fill="${p.bg}"/>`);
-      parts.push(`<text x="${px + pw / 2}" y="${pos.y + 23}" text-anchor="middle" fill="${p.fg}" font-size="9" font-weight="700">${escSvg(p.text)}</text>`);
-      px -= 4;
+    parts.push(`<rect x="${pos.x + 13}" y="${pos.y + 9}" width="24" height="19" rx="5" fill="${chColor}26" stroke="${chColor}"/>`);
+    parts.push(`<text x="${pos.x + 25}" y="${pos.y + 22.5}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700" font-family="ui-monospace,Consolas,monospace">${out.index}</text>`);
+    parts.push(`<text x="${pos.x + 44}" y="${pos.y + 22}" fill="#fff" font-size="12" font-weight="600">${escSvg(out.name)}</text>`);
+    parts.push(`<text x="${pos.x + 14}" y="${pos.y + 42}" fill="#9aa4b0" font-size="10.5" font-family="ui-monospace,Consolas,monospace">${escSvg(subText)}</text>`);
+    let px = pos.x + 14 + subText.length * 6.4 + 8;
+    for (const p of pills) {
+      const pw = p.text.length * 6 + 9;
+      if (px + pw > pos.x + pos.w - 108) {
+        break;
+      }
+      parts.push(`<rect x="${px}" y="${pos.y + 30}" width="${pw}" height="15" rx="3.5" fill="${p.bg}"/>`);
+      parts.push(`<text x="${px + pw / 2}" y="${pos.y + 40.5}" text-anchor="middle" fill="${p.fg}" font-size="8.5" font-weight="700">${escSvg(p.text)}</text>`);
+      px += pw + 4;
+    }
+    if (spark.svg) {
+      parts.push(`<g transform="translate(${pos.x + pos.w - 104}, ${pos.y + 9})">${spark.svg}</g>`);
     }
     if (levels) {
-      parts.push(vuBar(pos.x + 14, pos.y + pos.h - 11, pos.w - 36, levels.outputs[idx]));
+      parts.push(vuBar(pos.x + 14, pos.y + pos.h - 9, pos.w - 36, levels.outputs[idx]));
     }
     parts.push(`</g>`);
   });
@@ -1818,7 +1901,9 @@ function renderRoutingMap(state, levels) {
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:#a78bfa"></span>IN B</span>` +
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:#fbbf24"></span>IN C</span>` +
     `<span class="rd-legend-item"><span class="rd-swatch" style="background:#34d399"></span>${escSvg(t("routingSum").toUpperCase())}</span>` +
-    `<span class="rd-legend-item"><span class="rd-swatch" style="background:#6b7280;opacity:.6"></span>${escSvg(t("routingMuted"))}</span>`;
+    `<span class="rd-legend-item"><span class="rd-swatch" style="background:#6b7280;opacity:.6"></span>${escSvg(t("routingMuted"))}</span>` +
+    `<span class="rd-legend-item"><span class="rd-swatch" style="background:transparent;border-top:2px dashed rgba(226,232,240,.55);height:0"></span>Crossover</span>` +
+    `<span class="rd-legend-item"><span class="rd-swatch" style="background:#e2e8f0"></span>Crossover + EQ</span>`;
 }
 
 async function pollRouting(includeState) {

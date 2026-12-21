@@ -39,7 +39,7 @@ const middleExtra = middleOutputs +
   ',i.a.createElement(y.a.Item,null,i.a.createElement(y.a.Link,{active:"routing"===r,eventKey:"routing"},"Routing"))' +
   ',i.a.createElement(y.a.Item,null,i.a.createElement(y.a.Link,{onClick:e=>{e.preventDefault();const d=document.getElementById("preset-dialog");d.showModal();d.dispatchEvent(new Event("preset-open"))}},"Presets"))';
 const outputsView = 'i.a.createElement("div",{style:s(r,"outputs")},i.a.createElement(Pt,{channels:a.outputs,setup:a.setup,isBlocking:t,onChange:n}))';
-const routingView = outputsView + ',i.a.createElement("div",{id:"routing-view",style:s(r,"routing")})';
+const routingView = outputsView + ',(window.__dcxDevice=a,window.__dcxFilter=ue,i.a.createElement("div",{id:"routing-view",style:s(r,"routing")}))';
 const xoverPalette = 's=["#307473","#7A82AB","#F0F3BD","#375a7f","#18BC9C","#3498DB","#F39C12","#E74C3C","#95A5A6"]';
 const xoverPaletteNew = 's=["#38bdf8","#f472b6","#fbbf24","#a78bfa","#34d399","#fb923c","#facc15","#ef4444","#94a3b8"]';
 const xoverArea = 'i.a.createElement(de.a,{key:e,type:"monotone",dataKey:"".concat(a+1,". ").concat(t[e].channelName),strokeWidth:3,stroke:s[a],fill:s[a],fillOpacity:.2,unit:"dB"})';
