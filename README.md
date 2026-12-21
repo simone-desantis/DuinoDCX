@@ -19,8 +19,14 @@ https://lasselukkari.github.io/dcx-ui
 [The user guide](https://lasselukkari.github.io/DuinoDCX) includes step by step instructions for building the harware setup and goes trough the software installation and basic usage. Contributions to the manual are really welcome.
 
 ## Known limitations
-* Does not support preset saving or recalling
-* Support for linked devices does not work
+* Device selection and response routing have been tested with simulated device IDs. A physical chain still requires hardware verification.
+* Internal preset saving and recall have been tested with a simulated device and still require hardware verification.
+
+### Internal presets
+
+Open **Internal presets** from the controller menu, next to **Settings**. The panel opens over the controller. **Read presets** lists the occupied slots and lets you download the internal bank. **Read active preset** shows the slot and name reported by the processor.
+
+The experimental **Save active preset** and **Recall slot** controls read back the device after transfer. A save is verified against the complete bank. A recall is verified against the active slot, name and parameters. Use the read-only build for hardware testing that only requires reading and exporting presets.
 
 ## Support
 The project is free software and there is no official support.
@@ -29,6 +35,12 @@ If you need help or have a feature request please [create an issue](https://gith
 
 ### User Interface
 The user interface has been split to a separate project [dcx-ui](https://github.com/lasselukkari/dcx-ui).
+
+### Wi-Fi
+
+Use **Wifi Setup** to connect to your Wi-Fi network. A successful connection saves the SSID and password in flash. DuinoDCX tries that network on startup and starts its access point if it cannot connect within 10 seconds. It keeps retrying the saved network while the access point is available.
+
+**Automatically disable AP** in **Settings** controls whether the access point closes after a successful connection. It is enabled for new configurations. Forgetting the network in **Wifi Setup** clears the saved connection and enables the access point.
 
 ### Required Hardware
 * ESP32 or ESP8266 development board
