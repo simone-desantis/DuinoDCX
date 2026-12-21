@@ -1,4 +1,7 @@
 #include "Ultradrive.h"
+#include "PresetBank.h"
+#include <memory>
+#include <new>
 #ifdef ESP32
   #define DEBUG_SERIAL Serial
 #elif defined(ESP8266)
@@ -53,16 +56,190 @@ void Ultradrive::processIncoming(unsigned long now) {
 void Ultradrive::writeDevice(Response* res) {
   unsigned long now = millis();
 
-  if (lastResync && now - lastResync < TIMEOUT_TIME) {
+  if (hasDump0 && hasDump1 && now - lastResync < TIMEOUT_TIME) {
     res->write(dump0, PART_0_LENGTH);
     res->write(dump1, PART_1_LENGTH);
   }
 }
 
+void Ultradrive::writePresetDocument(Response* res, bool currentSettings) {
+  const size_t payloadOffset = 13;
+  const unsigned long blockTimeout = 2500;
+  const unsigned long transferTimeout = 35000;
+  const int maxBlockAttempts = 3;
+  const unsigned long started = millis();
+  const uint8_t kind = currentSettings ? 1 : 0;
+  uint16_t blockCount = 1;
+  size_t decodedSize = 0;
+  std::unique_ptr<uint8_t[]> transfer;
+
+  for (uint16_t block = 0; block < blockCount; ++block) {
+    const uint8_t request[] = {
+      0xF0, 0x00, 0x20, 0x32, uint8_t(selectedDevice), 0x0E,
+      0x50, kind, uint8_t(block >> 7), uint8_t(block & 0x7F), TERMINATOR
+    };
+
+    size_t length = 0;
+    bool matched = false;
+    for (int attempt = 0; attempt < maxBlockAttempts && !matched && millis() - started < transferTimeout; ++attempt) {
+      while (serial->available() > 0) {
+        readCommands(millis());
+      }
+
+      if (write(request, sizeof(request)) != sizeof(request)) {
+        return res->sendStatus(503);
+      }
+
+      const unsigned long sent = millis();
+      length = 0;
+      while (millis() - sent < blockTimeout && millis() - started < transferTimeout) {
+        if (serial->available() <= 0) {
+          delay(1);
+          continue;
+        }
+        const uint8_t value = serial->read();
+        if (value == COMMAND_START) {
+          length = 0;
+        } else if (length == 0) {
+          continue;
+        }
+        serverBuffer[length++] = value;
+        if (value == TERMINATOR && length > payloadOffset + 2 &&
+            memcmp(serverBuffer, request, 6) == 0 &&
+            serverBuffer[6] == DUMP_RESPONSE && serverBuffer[7] == kind &&
+            serverBuffer[8] == 1 && serverBuffer[11] == request[8] &&
+            serverBuffer[12] == request[9]) {
+          matched = true;
+          break;
+        }
+        if (length == PART_0_LENGTH || value == TERMINATOR) {
+          length = 0;
+        }
+      }
+    }
+    if (!matched) {
+      return res->sendStatus(504);
+    }
+
+    const uint16_t reportedCount = (uint16_t(serverBuffer[9]) << 7) | serverBuffer[10];
+    if (reportedCount == 0 || serverBuffer[9] >= 128 || serverBuffer[10] >= 128 ||
+        (block != 0 && reportedCount != blockCount)) {
+      return res->sendStatus(502);
+    }
+    if (block == 0) {
+      blockCount = reportedCount;
+      transfer.reset(new (std::nothrow) uint8_t[blockCount * PresetBank::DecodedBlockSize]);
+      if (!transfer) {
+        return res->sendStatus(503);
+      }
+    }
+    const size_t payloadSize = length - payloadOffset - 2;
+    if ((block + 1 < blockCount && payloadSize != PresetBank::EncodedBlockSize) ||
+        !PresetBank::decodeBlock(serverBuffer + payloadOffset, payloadSize,
+                                 serverBuffer[length - 2], transfer.get() + decodedSize)) {
+      return res->sendStatus(502);
+    }
+    decodedSize += payloadSize / 8 * 7;
+  }
+
+  const size_t size = PresetBank::documentSize(transfer.get(), decodedSize,
+                                               currentSettings ? "XPCR" : "XSNP");
+  if (size == 0) {
+    return res->sendStatus(502);
+  }
+  res->set("Content-Type", "application/octet-stream");
+  res->set("Content-Disposition", currentSettings
+    ? "attachment; filename=DCX2496-current-set.dcx"
+    : "attachment; filename=DCX2496-presets-interni.dcx");
+  res->set("Cache-Control", "no-store");
+  char deviceNumber[4];
+  snprintf(deviceNumber, sizeof(deviceNumber), "%u", unsigned(uint8_t(selectedDevice)));
+  res->set("X-DCX-Device", deviceNumber);
+  res->write(transfer.get() + PresetBank::TransferHeaderSize, size);
+}
+
+void Ultradrive::receivePresetDocument(Request* req, Response* res, bool currentSettings) {
+  const char* expectedDevice = req->get("X-DCX-Device");
+  char deviceNumber[4];
+  snprintf(deviceNumber, sizeof(deviceNumber), "%u", unsigned(uint8_t(selectedDevice)));
+  if (!expectedDevice || strcmp(expectedDevice, deviceNumber) != 0) {
+    return res->sendStatus(409);
+  }
+  const int bodySize = req->left();
+  const int maximumDocumentSize = 128 * 1024;
+  if (bodySize < 16 || bodySize > maximumDocumentSize) {
+    return res->sendStatus(400);
+  }
+  const size_t size = bodySize;
+  std::unique_ptr<uint8_t[]> document(new (std::nothrow) uint8_t[size]);
+  if (!document) {
+    return res->sendStatus(503);
+  }
+  if (req->readBytes(document.get(), size) != size ||
+      memcmp(document.get(), currentSettings ? "XPCR" : "XSNP", 4) != 0) {
+    return res->sendStatus(400);
+  }
+  const uint8_t* bytes = document.get();
+  const uint32_t declaredSize = uint32_t(bytes[8]) | uint32_t(bytes[9]) << 8 |
+                               uint32_t(bytes[10]) << 16 | uint32_t(bytes[11]) << 24;
+  if (declaredSize != size - 16) {
+    return res->sendStatus(400);
+  }
+
+  while (serial->available() > 0) {
+    readCommands(millis());
+  }
+  const uint8_t kind = currentSettings ? 1 : 0;
+  const size_t blockCount = (size + PresetBank::TransferHeaderSize +
+                             PresetBank::DecodedBlockSize - 1) / PresetBank::DecodedBlockSize;
+  const unsigned long transferStarted = millis();
+  const unsigned long transferTimeout = 45000;
+  for (size_t block = 0; block < blockCount; ++block) {
+    const uint8_t header[] = {
+      0xF0, 0x00, 0x20, 0x32, uint8_t(selectedDevice), 0x0E, DUMP_RESPONSE, kind, 1,
+      uint8_t(blockCount >> 7), uint8_t(blockCount & 0x7F),
+      uint8_t(block >> 7), uint8_t(block & 0x7F)
+    };
+    memcpy(serverBuffer, header, sizeof(header));
+    const size_t payloadAndChecksum = PresetBank::encodeBlock(
+      bytes, size, block, serverBuffer + sizeof(header));
+    const size_t frameSize = sizeof(header) + payloadAndChecksum + 1;
+    serverBuffer[frameSize - 1] = TERMINATOR;
+    if (write(serverBuffer, frameSize) != frameSize) {
+      return res->sendStatus(503);
+    }
+
+    if (block + 1 < blockCount) {
+      const size_t next = block + 1;
+      const uint8_t request[] = {
+        0xF0, 0x00, 0x20, 0x32, uint8_t(selectedDevice), 0x0E,
+        0x50, kind, uint8_t(next >> 7), uint8_t(next & 0x7F), TERMINATOR
+      };
+      size_t matched = 0;
+      const unsigned long sent = millis();
+      while (matched < sizeof(request) && millis() - sent < 5000 &&
+             millis() - transferStarted < transferTimeout) {
+        if (serial->available() <= 0) {
+          delay(1);
+          continue;
+        }
+        const uint8_t value = serial->read();
+        matched = value == request[matched] ? matched + 1 : (value == COMMAND_START ? 1 : 0);
+      }
+      if (matched != sizeof(request)) {
+        return res->sendStatus(504);
+      }
+    }
+  }
+
+  lastResync = millis() - RESYNC_INTEVAL;
+  res->sendStatus(202);
+}
+
 void Ultradrive::writeDeviceStatus(Response* res) {
   unsigned long now = millis();
 
-  if (lastPing && now - lastPing < TIMEOUT_TIME) {
+  if (lastPingResponse && now - lastPingResponse < TIMEOUT_TIME) {
     res->write(pingResponse, PING_RESPONSE_LENGTH);
   }
 }
@@ -77,8 +254,20 @@ void Ultradrive::writeDevices(Response* res) {
   }
 }
 
-void Ultradrive::setSelected(int selected) {
-  selectedDevice = selected;
+bool Ultradrive::setSelected(int selected) {
+  if (selected < 0 || selected >= MAX_DEVICES) {
+    return false;
+  }
+  if (selected != selectedDevice) {
+    selectedDevice = selected;
+    hasDump0 = false;
+    hasDump1 = false;
+    invalidateSync = false;
+    lastPingResponse = 0;
+    lastPing = millis() - PING_INTEVAL;
+    lastResync = millis() - RESYNC_INTEVAL;
+  }
+  return true;
 }
 
 int Ultradrive::getSelected() {
@@ -86,10 +275,12 @@ int Ultradrive::getSelected() {
 }
 
 void Ultradrive::processOutgoing(Request* req) {
-  if (int bytesRead = req->readBytesUntil(TERMINATOR, serverBuffer, PART_0_LENGTH)) {
+  if (int bytesRead = req->readBytesUntil(TERMINATOR, serverBuffer, sizeof(serverBuffer) - 1)) {
     serverBuffer[bytesRead++] = TERMINATOR;
 
-    if (!memcmp(serverBuffer, vendorHeader, 5)) {
+    if (bytesRead >= 9 && !memcmp(serverBuffer, vendorHeader, sizeof(vendorHeader)) &&
+        serverBuffer[ID_BYTE] == selectedDevice && serverBuffer[5] == 0x0E &&
+        bytesRead == 9 + 4 * serverBuffer[PARAM_COUNT_BYTE]) {
       int command = serverBuffer[COMMAND_BYTE];
 
       if (command == DIRECT_COMMAND) {
@@ -196,26 +387,31 @@ void Ultradrive::readCommands(unsigned long now) {
     DEBUG_SERIAL.print(now);
     DEBUG_SERIAL.println(": Received end of data from device");
     readingCommand = false;
-    byte vendorHeader[] = {0xF0, 0x00, 0x20, 0x32, 0x00};
-
-    if (memcmp(serialBuffer, vendorHeader, 5) != 0) {
+    if (serialRead < 8 || memcmp(serialBuffer, vendorHeader, sizeof(vendorHeader)) != 0 ||
+        serialBuffer[5] != 0x0E) {
       return;
     }
 
     int command = serialBuffer[COMMAND_BYTE];
+    const uint8_t deviceId = serialBuffer[ID_BYTE];
+    if (deviceId >= MAX_DEVICES || (command != SEARCH_RESPONSE && deviceId != selectedDevice)) {
+      return;
+    }
     switch (command) {
       case SEARCH_RESPONSE: {
           if (serialRead == SEARCH_RESPONSE_LENGTH) {
             DEBUG_SERIAL.print(now);
             DEBUG_SERIAL.println(": Received search response");
-            int deviceId = serialBuffer[ID_BYTE];
-            devices[deviceId].lastResponse = millis();
+            devices[deviceId].lastResponse = now;
             memcpy(&devices[deviceId].response, serialBuffer, SEARCH_RESPONSE_LENGTH);
           }
 
           break;
         }
       case DUMP_RESPONSE: {
+          if (serialRead < 15 || serialBuffer[7] != 1) {
+            break;
+          }
           int part = serialBuffer[PART_BYTE];
 
           if (part == 0) {
@@ -226,6 +422,7 @@ void Ultradrive::readCommands(unsigned long now) {
               DEBUG_SERIAL.print(now);
               DEBUG_SERIAL.println(": Received state part 0");
               memcpy(dump0, serialBuffer, PART_0_LENGTH);
+              hasDump0 = true;
             }
           } else if (part == 1) {
             if (invalidateSync == true) {
@@ -236,6 +433,7 @@ void Ultradrive::readCommands(unsigned long now) {
               DEBUG_SERIAL.print(now);
               DEBUG_SERIAL.println(": Received state part 1");
               memcpy(dump1, serialBuffer, PART_1_LENGTH);
+              hasDump1 = true;
             }
           }
 
@@ -246,12 +444,16 @@ void Ultradrive::readCommands(unsigned long now) {
             DEBUG_SERIAL.print(now);
             DEBUG_SERIAL.println(": Received ping response");
             memcpy(pingResponse, serialBuffer, PING_RESPONSE_LENGTH);
+            lastPingResponse = now;
           }
 
           break;
         }
       case DIRECT_COMMAND: {
           int count = serialBuffer[PARAM_COUNT_BYTE];
+          if (serialRead != 9 + 4 * count) {
+            break;
+          }
           DEBUG_SERIAL.print(now);
           DEBUG_SERIAL.println(": Received commands");
           for (int i = 0; i < count; i++) {
@@ -310,7 +512,7 @@ void Ultradrive::patchBuffer(int low, int high, DataLocation l) {
   }
 }
 
-byte Ultradrive::vendorHeader[5] = {0xF0, 0x00, 0x20, 0x32, 0x00};
+const byte Ultradrive::vendorHeader[4] = {0xF0, 0x00, 0x20, 0x32};
 
 DataLocation Ultradrive::setupLocations[22] =  {
   {{0, 117}, { -1, -1, -1}, { -1, -1}},

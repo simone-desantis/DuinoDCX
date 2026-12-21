@@ -82,9 +82,11 @@ class Ultradrive {
     void processIncoming(unsigned long now);
     void processOutgoing(Request* req);
     void writeDevice(Response* res);
+    void writePresetDocument(Response* res, bool currentSettings);
+    void receivePresetDocument(Request* req, Response* res, bool currentSettings);
     void writeDeviceStatus(Response* res);
     void writeDevices(Response* res);
-    void setSelected(int deviceId);
+    bool setSelected(int deviceId);
     int getSelected();
 
   private:
@@ -98,12 +100,15 @@ class Ultradrive {
     void readCommands(unsigned long now);
     void patchBuffer(int low, int high, DataLocation l);
     
-    bool invalidateSync;
+    bool invalidateSync = false;
+    bool hasDump0 = false;
+    bool hasDump1 = false;
     byte dump0[PART_0_LENGTH];
     byte dump1[PART_1_LENGTH];
     byte pingResponse[PING_RESPONSE_LENGTH];
     unsigned long lastResync;
     unsigned long lastPing;
+    unsigned long lastPingResponse = 0;
     int selectedDevice;
 
     HardwareSerial *serial;
@@ -125,7 +130,7 @@ class Ultradrive {
     static DataLocation inputLocations[4][62];
     static DataLocation outputLocations[6][74];
 
-    static byte vendorHeader[5];
+    static const byte vendorHeader[4];
 };
 
 #endif
