@@ -6,7 +6,7 @@
 #endif
 
 #ifndef PING_INTEVAL
-#define PING_INTEVAL 1000
+#define PING_INTEVAL 300
 #endif
 
 #ifndef TIMEOUT_TIME

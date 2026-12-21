@@ -1569,6 +1569,7 @@ const RD_COLORS = { A: "#38bdf8", B: "#a78bfa", C: "#fbbf24", Sum: "#34d399" };
 let lastRoutingState = null;
 let lastRoutingLevels = null;
 let routingTimer = null;
+const routingClipHoldUntil = {};
 
 function ensureRoutingMounted() {
   const view = document.getElementById("routing-view");
@@ -1833,17 +1834,32 @@ function renderRoutingMap(state, levels) {
     parts.push(`<circle cx="${x2}" cy="${y2}" r="${muted ? 3 : 4}" fill="${color}" opacity="${muted ? .45 : 1}"/>`);
   });
 
-  // Helper to draw mini VU bar
-  const vuBar = (x, y, w, meter) => {
-    if (!meter) {
-      return "";
+  // Helper to draw segmented LED VU meter + CLIP/LIM peak-hold indicator
+  const nowMs = Date.now();
+  const vuBar = (x, y, w, meter, key, isOutput) => {
+    const segs = 6;
+    const gap = 2.5;
+    const badgeW = 30;
+    const barW = w - badgeW - 6;
+    const segW = (barW - gap * (segs - 1)) / segs;
+    const level = meter ? meter.level : 0;
+    const liveClip = Boolean(meter && meter.clip);
+    if (liveClip) {
+      routingClipHoldUntil[key] = nowMs + 1500;
     }
-    const pct = Math.min(1, meter.level / 6);
-    const fillW = Math.round(w * pct);
-    const barColor = meter.clip ? "#ef4444" : pct > 0.75 ? "#f59e0b" : "#34c759";
-    return `<rect x="${x}" y="${y}" width="${w}" height="4" rx="2" fill="rgba(255,255,255,.10)"/>` +
-      (fillW > 0 ? `<rect x="${x}" y="${y}" width="${fillW}" height="4" rx="2" fill="${barColor}"/>` : "") +
-      (meter.clip ? `<circle cx="${x + w + 8}" cy="${y + 2}" r="3.5" fill="#ef4444"/>` : "");
+    const clipping = liveClip || (routingClipHoldUntil[key] || 0) > nowMs;
+    const segColors = ["#22c55e", "#22c55e", "#22c55e", "#4ade80", "#f59e0b", "#ef4444"];
+    let out = "";
+    for (let i = 0; i < segs; i++) {
+      const lit = level >= i + 1;
+      const sx = (x + i * (segW + gap)).toFixed(1);
+      out += `<rect x="${sx}" y="${y}" width="${segW.toFixed(1)}" height="6" rx="1.8" fill="${lit ? segColors[i] : "rgba(255,255,255,.10)"}"/>`;
+    }
+    const bx = (x + barW + 6).toFixed(1);
+    const label = isOutput ? "LIM" : "CLIP";
+    out += `<rect x="${bx}" y="${y - 2}" width="${badgeW}" height="10" rx="3" fill="${clipping ? "#ef4444" : "rgba(255,255,255,.07)"}"/>`;
+    out += `<text x="${(Number(bx) + badgeW / 2).toFixed(1)}" y="${y + 5.6}" text-anchor="middle" fill="${clipping ? "#fff" : "#64748b"}" font-size="7.2" font-weight="700">${label}</text>`;
+    return out;
   };
 
   // Input cards (A, B, C, Sum)
@@ -1883,8 +1899,8 @@ function renderRoutingMap(state, levels) {
       parts.push(`<text x="${fx + fw / 2}" y="${pos.y + 40.5}" text-anchor="middle" fill="${f.fg}" font-size="8.5" font-weight="700">${escSvg(f.text)}</text>`);
       fx -= 3;
     }
-    if (levels && inp.id !== "Sum") {
-      parts.push(vuBar(pos.x + 15, pos.y + pos.h - 11, pos.w - 34, levels[inp.id]));
+    if (inp.id !== "Sum") {
+      parts.push(vuBar(pos.x + 15, pos.y + pos.h - 13, pos.w - 25, levels ? levels[inp.id] : null, `in_${inp.id}`, false));
     }
     parts.push(`</g>`);
   }
@@ -1931,9 +1947,7 @@ function renderRoutingMap(state, levels) {
     if (spark.svg) {
       parts.push(`<g transform="translate(${pos.x + pos.w - 104}, ${pos.y + 9})">${spark.svg}</g>`);
     }
-    if (levels) {
-      parts.push(vuBar(pos.x + 13, pos.y + pos.h - 9, pos.w - 34, levels.outputs[idx]));
-    }
+    parts.push(vuBar(pos.x + 13, pos.y + pos.h - 11, pos.w - 23, levels ? levels.outputs[idx] : null, `out_${out.index}`, true));
     parts.push(`</g>`);
   });
 
@@ -2012,8 +2026,8 @@ function syncRoutingView() {
           return;
         }
         tick++;
-        pollRouting(tick % 2 === 0);
-      }, 1000);
+        pollRouting(tick % 6 === 0);
+      }, 350);
     }
   } else {
     stopRoutingPoll();
