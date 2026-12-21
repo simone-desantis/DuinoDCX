@@ -15,12 +15,12 @@
     "dcx-ui": "0.0.11"
   },
   "scripts": {
-    "build": "awot-static",
+    "build": "node prepare-web-ui.cjs && awot-static",
     "flash": "awot-command-line",
-    "upload": "awot-static && awot-command-line"
+    "upload": "npm run build && awot-command-line"
   },
   "awot-static": {
-    "sources": "./node_modules/dcx-ui/dist",
+    "sources": "./node_modules/.duinodcx-web",
     "indexFile": "index.html",
     "sketchDir": "./DuinoDCX",
     "exclude": [
